@@ -139,10 +139,13 @@ bool GoProRemote::begin() {
 
 /** @brief Services camera events, UDP replies, and periodic protocol requests. */
 void GoProRemote::update() {
+  if (!udpReady_) {
+    return;
+  }
   processWiFiEvents();
   processDatagrams();
 
-  if (!udpReady_ || connectedCameraCount() == 0) {
+  if (connectedCameraCount() == 0) {
     return;
   }
 
