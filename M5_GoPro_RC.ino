@@ -160,21 +160,22 @@ void drawM5BatteryStatus(bool force = false) {
     return;
   }
 
-  constexpr int16_t areaX = 243;
+  constexpr int16_t areaX = 0;
   constexpr int16_t areaY = 0;
-  M5.Display.fillRect(areaX, areaY, M5.Display.width() - areaX, 66, TFT_BLACK);
+  constexpr int16_t areaWidth = 66;
+  M5.Display.fillRect(areaX, areaY, areaWidth, 66, TFT_BLACK);
   renderedRecordingSlot = -2;
 
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
   M5.Display.setTextSize(2);
-  M5.Display.setCursor(258, 2);
+  M5.Display.setCursor(4, 2);
   if (level >= 0) {
     M5.Display.printf("%ld%%", static_cast<long>(level));
   } else {
     M5.Display.print("--%");
   }
 
-  constexpr int16_t iconX = 254;
+  constexpr int16_t iconX = 4;
   constexpr int16_t iconY = 24;
   constexpr int16_t iconWidth = 48;
   constexpr int16_t iconHeight = 20;
@@ -212,8 +213,8 @@ void drawRecordingIndicator(bool force = false) {
     return;
   }
 
-  constexpr int16_t dotX = 279;
-  constexpr int16_t dotY = 94;
+  constexpr int16_t dotX = 291;
+  constexpr int16_t dotY = 27;
   constexpr int16_t dotRadius = 20;
   M5.Display.fillCircle(dotX, dotY, dotRadius, TFT_BLACK);
   if (active) {

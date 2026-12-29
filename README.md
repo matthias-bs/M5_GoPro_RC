@@ -1,7 +1,8 @@
-> [!CAUTION]
-> Parts of this project were created or assisted by AI tools.
+![Made with AI](https://img.shields.io/badge/Made_with_AI-red)
 
 # M5Stack Core Basic GoPro Remote
+
+![Screenshot](M5_GoPro_RC.png)
 
 An Arduino sketch for controlling GoPro Hero 5 cameras from an M5Stack Core Basic. The M5Stack buttons operate a selected camera; camera MAC addresses and DHCP-assigned IP addresses are discovered automatically.
 
