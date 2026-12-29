@@ -323,7 +323,8 @@ void confirmForgetSequence() {
 /** @brief Handles mode, shutter, and camera-selection button clicks. */
 void handleButtons() {
   if (forgetConfirmationPending) {
-    if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed()) {
+    if (M5.BtnA.wasClicked() || M5.BtnA.wasHold() ||
+        M5.BtnB.wasClicked() || M5.BtnB.wasHold()) {
       cancelForgetSequence("A/B pressed");
       return;
     }
