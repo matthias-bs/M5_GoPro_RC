@@ -182,6 +182,13 @@ class GoProRemote {
    */
   bool togglePower(int8_t slot);
 
+  /**
+   * @brief Forgets an offline camera and removes its saved MAC/power state.
+   * @param slot Zero-based camera slot.
+   * @return True if the camera was forgotten; false if unknown, connected, or storage failed.
+   */
+  bool forgetCamera(int8_t slot);
+
  private:
   /** @brief Type of Wi-Fi association event queued for processing in update(). */
   enum class CameraEventType : uint8_t {

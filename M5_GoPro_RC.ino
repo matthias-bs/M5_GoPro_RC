@@ -62,6 +62,18 @@ bool renderedRecordingActive = false;
 /// True when the screen needs a full redraw.
 bool displayDirty = true;
 
+/// True while waiting for the user to confirm forgetting an offline camera.
+bool forgetConfirmationPending = false;
+
+/// Slot of the camera selected when the forget confirmation was armed.
+int8_t forgetConfirmationSlot = -1;
+
+/// Millis timestamp when the forget confirmation was armed.
+uint32_t forgetConfirmationStartedAt = 0;
+
+/// Time allowed to confirm a forget operation before it is cancelled.
+constexpr uint32_t kForgetConfirmationTimeoutMs = 10000;
+
 /**
  * @brief Gets the selected camera's one-based position among known cameras.
  * @return Position in the known-camera list, or zero if no camera is selected.
@@ -88,6 +100,17 @@ void drawButtonLabels() {
   M5.Display.fillRect(0, 213, M5.Display.width(), 25, TFT_BLACK);
   M5.Display.setTextSize(2);
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
+
+  if (forgetConfirmationPending) {
+    M5.Display.setCursor(29, 217);
+    M5.Display.print("Cancel");
+    M5.Display.setCursor(124, 217);
+    M5.Display.print("Cancel");
+    M5.Display.setCursor(225, 217);
+    M5.Display.print("Forget?");
+    return;
+  }
+
   M5.Display.setCursor(17, 217);
   M5.Display.print("Mode/Pwr");
   M5.Display.setCursor(142, 217);
@@ -249,8 +272,70 @@ void selectNextCamera() {
   }
 }
 
+/** @brief Cancels an armed forget operation and restores the normal button labels. */
+void cancelForgetSequence(const char* reason) {
+  forgetConfirmationPending = false;
+  forgetConfirmationSlot = -1;
+  displayDirty = true;
+  Serial.printf("GoProRemote: forget cancelled (%s)\n", reason);
+}
+
+/** @brief Arms forgetting the selected offline camera and displays confirmation labels. */
+void armForgetSequence() {
+  if (selectedCameraSlot < 0 ||
+      !remote.cameraKnownAt(static_cast<uint8_t>(selectedCameraSlot))) {
+    Serial.println("GoProRemote: no remembered camera selected to forget");
+    return;
+  }
+  if (remote.cameraAt(static_cast<uint8_t>(selectedCameraSlot)) != nullptr) {
+    Serial.println("GoProRemote: power off the selected camera before forgetting it");
+    return;
+  }
+
+  forgetConfirmationPending = true;
+  forgetConfirmationSlot = selectedCameraSlot;
+  forgetConfirmationStartedAt = millis();
+  displayDirty = true;
+  Serial.println("GoProRemote: press C to forget; press A or B to cancel (10 seconds)");
+}
+
+/** @brief Confirms the armed forget operation and selects another remembered camera. */
+void confirmForgetSequence() {
+  const int8_t slot = forgetConfirmationSlot;
+  forgetConfirmationPending = false;
+  forgetConfirmationSlot = -1;
+
+  if (slot < 0 || !remote.forgetCamera(slot)) {
+    Serial.println("GoProRemote: forget operation failed");
+    displayDirty = true;
+    return;
+  }
+
+  if (selectedCameraSlot == slot) {
+    selectedCameraSlot = -1;
+    selectNextCamera();
+  }
+  displayDirty = true;
+}
+
 /** @brief Handles mode, shutter, and camera-selection button clicks. */
 void handleButtons() {
+  if (forgetConfirmationPending) {
+    if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed()) {
+      cancelForgetSequence("A/B pressed");
+      return;
+    }
+    if (M5.BtnC.wasClicked()) {
+      confirmForgetSequence();
+    }
+    return;
+  }
+
+  if (M5.BtnC.wasHold()) {
+    armForgetSequence();
+    return;
+  }
+
   if (M5.BtnA.wasHold()) {
     remote.togglePower(selectedCameraSlot);
   } else if (M5.BtnA.wasClicked()) {
@@ -297,12 +382,17 @@ void setup() {
 /** @brief Polls buttons and services networking and display updates. */
 void loop() {
   M5.update();
-  const uint8_t previousCameraCount = remote.connectedCameraCount();
+  const uint8_t previousCameraCount = remote.knownCameraCount();
   const uint8_t previousCameraPosition = selectedCameraPosition();
   remote.update();
-  if (remote.connectedCameraCount() != previousCameraCount ||
+  if (remote.knownCameraCount() != previousCameraCount ||
       selectedCameraPosition() != previousCameraPosition) {
     displayDirty = true;
+  }
+
+  if (forgetConfirmationPending &&
+      millis() - forgetConfirmationStartedAt >= kForgetConfirmationTimeoutMs) {
+    cancelForgetSequence("confirmation timed out");
   }
 
   if (selectedCameraSlot >= 0 &&

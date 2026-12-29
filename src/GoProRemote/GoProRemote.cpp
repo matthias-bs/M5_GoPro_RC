@@ -359,6 +359,47 @@ bool GoProRemote::togglePower(int8_t slot) {
   return true;
 }
 
+/** @brief Removes an offline camera's remembered identity and saved power state. */
+bool GoProRemote::forgetCamera(int8_t slot) {
+  if (slot < 0 || slot >= MaxCameras || !cameras_[slot].macKnown) {
+    Serial.println("GoProRemote: forget ignored; camera is not remembered");
+    return false;
+  }
+  if (cameras_[slot].connected) {
+    Serial.println("GoProRemote: power off the camera before forgetting it");
+    return false;
+  }
+  if (!preferencesReady_) {
+    Serial.println("GoProRemote: cannot forget camera; NVS storage is unavailable");
+    return false;
+  }
+
+  char macKey[8];
+  char powerKey[8];
+  snprintf(macKey, sizeof(macKey), "cam%u", static_cast<unsigned>(slot));
+  snprintf(powerKey, sizeof(powerKey), "off%u", static_cast<unsigned>(slot));
+
+  if ((preferences_.isKey(macKey) && !preferences_.remove(macKey)) ||
+      (preferences_.isKey(powerKey) && !preferences_.remove(powerKey))) {
+    Serial.printf("GoProRemote: failed to remove saved data for camera slot %u\n",
+                  static_cast<unsigned>(slot + 1));
+    return false;
+  }
+
+  if (powerOffSlot_ == slot) {
+    powerOffSlot_ = -1;
+    powerOffRepeatsRemaining_ = 0;
+  }
+  if (wakeSlot_ == slot) {
+    wakeSlot_ = -1;
+    wakeAttemptsRemaining_ = 0;
+  }
+  cameras_[slot] = CameraInfo{};
+  Serial.printf("GoProRemote: forgot camera in slot %u\n",
+                static_cast<unsigned>(slot + 1));
+  return true;
+}
+
 /** @brief Queues AP association and disconnection events for main-loop processing. */
 void GoProRemote::onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
   CameraEvent cameraEvent{};
