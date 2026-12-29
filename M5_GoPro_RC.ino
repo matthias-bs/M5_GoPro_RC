@@ -159,10 +159,11 @@ void drawM5BatteryStatus(bool force = false) {
 
   renderedBatteryLevel = level;
   renderedBatteryCharging = charging;
+  renderedRecordingSlot = -2;
 }
 
 /**
- * @brief Draws a red dot while the selected GoPro reports active recording.
+ * @brief Draws a large red dot while the selected GoPro reports active recording.
  * @param force If true, redraws the indicator even if its displayed state is unchanged.
  */
 void drawRecordingIndicator(bool force = false) {
@@ -174,11 +175,12 @@ void drawRecordingIndicator(bool force = false) {
     return;
   }
 
-  constexpr int16_t dotX = 256;
-  constexpr int16_t dotY = 29;
-  M5.Display.fillCircle(dotX, dotY, 4, TFT_BLACK);
+  constexpr int16_t dotX = 279;
+  constexpr int16_t dotY = 64;
+  constexpr int16_t dotRadius = 20;
+  M5.Display.fillCircle(dotX, dotY, dotRadius, TFT_BLACK);
   if (active) {
-    M5.Display.fillCircle(dotX, dotY, 3, TFT_RED);
+    M5.Display.fillCircle(dotX, dotY, dotRadius, TFT_RED);
   }
 
   renderedRecordingSlot = selectedCameraSlot;
