@@ -23,8 +23,9 @@ The project separates reusable Wi-Fi/UDP and camera-status handling into the loc
 
 1. In the Arduino IDE, install the Espressif ESP32 Arduino core.
 2. Install **M5Unified** with Arduino Library Manager.
-3. Select **M5Stack-Core-ESP32** (M5Stack Core Basic) and the connected port.
-4. Open `M5_GoPro_RC.ino`, compile, and upload.
+3. To enable serial screen capture, install [M5SerialPngCapture](https://github.com/matthias-bs/M5SerialPngCapture) and set `M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE` to `1` near the top of `M5_GoPro_RC.ino`. It is disabled by default.
+4. Select **M5Stack-Core-ESP32** (M5Stack Core Basic) and the connected port.
+5. Open `M5_GoPro_RC.ino`, compile, and upload.
 
 With Arduino CLI:
 
@@ -32,6 +33,14 @@ With Arduino CLI:
 arduino-cli compile --fqbn esp32:esp32:m5stack_core /path/to/M5_GoPro_RC
 arduino-cli upload --fqbn esp32:esp32:m5stack_core -p PORT /path/to/M5_GoPro_RC
 ```
+
+When screen capture is enabled, use the library's `capture_screenshot.py` host tool to request and save an image over the same serial connection. For example:
+
+```sh
+python3 tools/capture_screenshot.py --port PORT --output screen.png
+```
+
+The host tool is in the `tools/` directory of the M5SerialPngCapture repository. It sends a request byte and receives the framed PNG response.
 
 ## Pairing and use
 

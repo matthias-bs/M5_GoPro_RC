@@ -26,11 +26,22 @@
 //
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
+#ifndef M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE
+#define M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE 0
+#endif
+
 #include <M5Unified.h>
+#if M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE
+#include <M5SerialPngCapture.h>
+#endif
 
 #include "src/GoProRemote/GoProRemote.h"
 
 namespace {
+
+#if M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE
+M5SerialPngCapture screenshotCapture(Serial);
+#endif
 
 /// GoPro transport, camera discovery, and Smart Remote protocol manager.
 gopro::GoProRemote remote;
@@ -151,7 +162,7 @@ void drawM5BatteryStatus(bool force = false) {
 
   constexpr int16_t areaX = 243;
   constexpr int16_t areaY = 0;
-  M5.Display.fillRect(areaX, areaY, M5.Display.width() - areaX, 60, TFT_BLACK);
+  M5.Display.fillRect(areaX, areaY, M5.Display.width() - areaX, 66, TFT_BLACK);
   renderedRecordingSlot = -2;
 
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -177,8 +188,9 @@ void drawM5BatteryStatus(bool force = false) {
   }
 
   if (charging) {
-    M5.Display.setTextSize(1);
-    M5.Display.setCursor(272, 47);
+    M5.Display.setTextSize(2);
+    const int32_t labelWidth = M5.Display.textWidth("CHG");
+    M5.Display.setCursor(iconX + (iconWidth - labelWidth) / 2, 47);
     M5.Display.print("CHG");
   }
 
@@ -201,7 +213,7 @@ void drawRecordingIndicator(bool force = false) {
   }
 
   constexpr int16_t dotX = 279;
-  constexpr int16_t dotY = 84;
+  constexpr int16_t dotY = 94;
   constexpr int16_t dotRadius = 20;
   M5.Display.fillCircle(dotX, dotY, dotRadius, TFT_BLACK);
   if (active) {
@@ -385,6 +397,9 @@ void setup() {
 /** @brief Polls buttons and services networking and display updates. */
 void loop() {
   M5.update();
+#if M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE
+  screenshotCapture.handleScreenshotRequest(M5.Display);
+#endif
   const uint8_t previousCameraCount = remote.knownCameraCount();
   const uint8_t previousCameraPosition = selectedCameraPosition();
   remote.update();
