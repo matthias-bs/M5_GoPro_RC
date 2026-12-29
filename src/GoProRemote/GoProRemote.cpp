@@ -29,7 +29,10 @@
  #include "GoProRemote.h"
 
 #include <esp_mac.h>
+ #include <lwip/inet.h>
+ #include <lwip/sockets.h>
 
+ #include <cerrno>
 #include <cstring>
 
 namespace gopro {
@@ -37,11 +40,16 @@ namespace {
 
 constexpr uint16_t kRemoteUdpPort = 8383;
 constexpr uint16_t kCameraUdpPort = 8484;
+constexpr uint16_t kWakeOnLanPort = 9;
 constexpr uint8_t kWiFiChannel = 1;
 const IPAddress kRemoteIp(10, 71, 79, 1);
 const IPAddress kSubnet(255, 255, 255, 0);
 constexpr uint32_t kHeartbeatIntervalMs = 1200;
 constexpr uint32_t kLcdRefreshIntervalMs = 1000;
+constexpr uint32_t kPowerOffIntervalMs = 200;
+constexpr uint8_t kPowerOffRepeatCount = 6;
+constexpr uint32_t kWakeOnLanRetryIntervalMs = 1000;
+constexpr uint8_t kWakeOnLanMaxAttempts = 30;
 constexpr size_t kPacketBufferSize = 1024;
 constexpr size_t kLcdDataOffset = 15;
 constexpr size_t kLcdDataBytes = 600;
@@ -65,6 +73,9 @@ constexpr uint8_t kShutterStartCommand[] = {
 constexpr uint8_t kShutterStopCommand[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x00};
+constexpr uint8_t kPowerOffCommand[] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x50, 0x57, 0x00};
 
 }  // namespace
 
@@ -91,6 +102,8 @@ bool GoProRemote::begin() {
     Serial.println("GoProRemote: failed to allocate event queues");
     return false;
   }
+
+  loadKnownCameraMacs();
 
   if (!WiFi.mode(WIFI_AP)) {
     Serial.println("GoProRemote: failed to enable access-point mode");
@@ -144,6 +157,8 @@ void GoProRemote::update() {
   }
   processWiFiEvents();
   processDatagrams();
+  servicePowerOff();
+  serviceWakeOnLan();
 
   if (connectedCameraCount() == 0) {
     return;
@@ -211,12 +226,28 @@ uint8_t GoProRemote::connectedCameraCount() const {
   return count;
 }
 
+/** @brief Counts camera MAC addresses known to this remote. */
+uint8_t GoProRemote::knownCameraCount() const {
+  uint8_t count = 0;
+  for (const CameraInfo& camera : cameras_) {
+    if (camera.macKnown) {
+      ++count;
+    }
+  }
+  return count;
+}
+
 /** @brief Returns a connected camera's state for the requested slot. */
 const CameraInfo* GoProRemote::cameraAt(uint8_t slot) const {
   if (slot >= MaxCameras || !cameras_[slot].connected) {
     return nullptr;
   }
   return &cameras_[slot];
+}
+
+/** @brief Checks whether the camera MAC for a slot is known, including offline slots. */
+bool GoProRemote::cameraKnownAt(uint8_t slot) const {
+  return slot < MaxCameras && cameras_[slot].macKnown;
 }
 
 /** @brief Finds the next connected camera slot, wrapping around the slot list. */
@@ -227,6 +258,20 @@ int8_t GoProRemote::nextConnectedCamera(int8_t currentSlot) const {
             ? offset
             : static_cast<uint8_t>((currentSlot + 1 + offset) % MaxCameras);
     if (cameras_[candidate].connected) {
+      return static_cast<int8_t>(candidate);
+    }
+  }
+  return -1;
+}
+
+/** @brief Finds the next remembered camera slot, wrapping around the slot list. */
+int8_t GoProRemote::nextKnownCamera(int8_t currentSlot) const {
+  for (uint8_t offset = 0; offset < MaxCameras; ++offset) {
+    const uint8_t candidate =
+        currentSlot < 0
+            ? offset
+            : static_cast<uint8_t>((currentSlot + 1 + offset) % MaxCameras);
+    if (cameras_[candidate].macKnown) {
       return static_cast<int8_t>(candidate);
     }
   }
@@ -279,6 +324,37 @@ bool GoProRemote::toggleShutter(int8_t slot) {
   return true;
 }
 
+/** @brief Toggles camera power using Smart Remote power-off or Wake-on-LAN. */
+bool GoProRemote::togglePower(int8_t slot) {
+  if (slot < 0 || slot >= MaxCameras || !cameras_[slot].macKnown) {
+    Serial.println("GoProRemote: power toggle ignored; camera MAC is not known");
+    return false;
+  }
+
+  CameraInfo& camera = cameras_[slot];
+  if (camera.powerOffRequested || !camera.connected) {
+    return startWakeOnLan(static_cast<uint8_t>(slot));
+  }
+
+  if (powerOffRepeatsRemaining_ > 0) {
+    Serial.println("GoProRemote: camera power-off sequence is already in progress");
+    return false;
+  }
+
+  powerOffSlot_ = slot;
+  powerOffRepeatsRemaining_ = kPowerOffRepeatCount;
+  nextPowerOffAt_ = millis();
+  servicePowerOff();
+  if (powerOffSlot_ != slot) {
+    return false;
+  }
+  camera.powerOffRequested = true;
+  persistCameraPowerState(static_cast<uint8_t>(slot), true);
+  Serial.printf("GoProRemote: power-off sequence started for camera in slot %d\n",
+                slot + 1);
+  return true;
+}
+
 /** @brief Queues AP association and disconnection events for main-loop processing. */
 void GoProRemote::onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
   CameraEvent cameraEvent{};
@@ -312,7 +388,13 @@ void GoProRemote::processCameraEvent(const CameraEvent& event) {
   if (event.type == CameraEventType::Disconnected) {
     if (existingSlot >= 0) {
       Serial.printf("GoProRemote: camera in slot %d disconnected\n", existingSlot + 1);
+      uint8_t mac[sizeof(cameras_[existingSlot].mac)];
+      memcpy(mac, cameras_[existingSlot].mac, sizeof(mac));
+      const bool powerOffRequested = cameras_[existingSlot].powerOffRequested;
       cameras_[existingSlot] = CameraInfo{};
+      cameras_[existingSlot].macKnown = true;
+      cameras_[existingSlot].powerOffRequested = powerOffRequested;
+      memcpy(cameras_[existingSlot].mac, mac, sizeof(mac));
     }
     return;
   }
@@ -320,7 +402,7 @@ void GoProRemote::processCameraEvent(const CameraEvent& event) {
   int8_t slot = existingSlot;
   if (slot < 0) {
     for (uint8_t i = 0; i < MaxCameras; ++i) {
-      if (!cameras_[i].connected) {
+      if (!cameras_[i].macKnown) {
         slot = static_cast<int8_t>(i);
         break;
       }
@@ -334,9 +416,18 @@ void GoProRemote::processCameraEvent(const CameraEvent& event) {
   CameraInfo& camera = cameras_[slot];
   const bool isNewCamera = !camera.connected;
   if (isNewCamera) {
+    if (!camera.macKnown) {
+      persistCameraMac(static_cast<uint8_t>(slot), event.mac);
+    }
+    const bool wasPowerOffRequested = camera.powerOffRequested;
     camera = CameraInfo{};
     camera.connected = true;
+    camera.macKnown = true;
+    camera.powerOffRequested = false;
     memcpy(camera.mac, event.mac, sizeof(camera.mac));
+    if (wasPowerOffRequested) {
+      persistCameraPowerState(static_cast<uint8_t>(slot), false);
+    }
   }
   camera.ip = IPAddress(event.ip);
 
@@ -350,7 +441,8 @@ void GoProRemote::processCameraEvent(const CameraEvent& event) {
 /** @brief Looks up a connected camera by its station MAC address. */
 int8_t GoProRemote::findCameraByMac(const uint8_t* mac) const {
   for (uint8_t i = 0; i < MaxCameras; ++i) {
-    if (cameras_[i].connected && memcmp(cameras_[i].mac, mac, sizeof(cameras_[i].mac)) == 0) {
+    if (cameras_[i].macKnown &&
+        memcmp(cameras_[i].mac, mac, sizeof(cameras_[i].mac)) == 0) {
       return static_cast<int8_t>(i);
     }
   }
@@ -406,6 +498,8 @@ void GoProRemote::processDatagram(const uint8_t* packet, size_t length,
   } else if (packet[11] == 'Y' && packet[12] == 'Y') {
     processBatteryResponse(camera, packet, length);
   } else if (packet[11] == 'O' && packet[12] == 'O') {
+    return;
+  } else if (packet[11] == 'P' && packet[12] == 'W') {
     return;
   } else if (!camera.unknownResponseLogged) {
     Serial.printf("GoProRemote: unknown UDP response from camera slot %u (%u bytes):",
@@ -563,6 +657,228 @@ void GoProRemote::advanceCommandCounter() {
   if (counterLow_ == 0) {
     ++counterHigh_;
   }
+}
+
+/** @brief Loads previously discovered camera MAC addresses from ESP32 NVS. */
+void GoProRemote::loadKnownCameraMacs() {
+  if (!preferences_.begin("gopro-rc", false)) {
+    Serial.println("GoProRemote: camera MAC persistence unavailable; wake after reboot may not work");
+    return;
+  }
+  preferencesReady_ = true;
+
+  for (uint8_t slot = 0; slot < MaxCameras; ++slot) {
+    char key[8];
+    snprintf(key, sizeof(key), "cam%u", static_cast<unsigned>(slot));
+    if (!preferences_.isKey(key) ||
+        preferences_.getBytesLength(key) != sizeof(cameras_[slot].mac)) {
+      continue;
+    }
+
+    uint8_t mac[sizeof(cameras_[slot].mac)] = {};
+    if (preferences_.getBytes(key, mac, sizeof(mac)) != sizeof(mac)) {
+      Serial.printf("GoProRemote: failed to restore camera MAC for slot %u\n",
+                    static_cast<unsigned>(slot + 1));
+      continue;
+    }
+
+    bool nonzero = false;
+    for (uint8_t octet : mac) {
+      nonzero = nonzero || octet != 0;
+    }
+    if (nonzero) {
+      cameras_[slot].macKnown = true;
+      memcpy(cameras_[slot].mac, mac, sizeof(mac));
+      char powerKey[8];
+      snprintf(powerKey, sizeof(powerKey), "off%u", static_cast<unsigned>(slot));
+      if (preferences_.isKey(powerKey)) {
+        cameras_[slot].powerOffRequested = preferences_.getBool(powerKey, false);
+      }
+    }
+  }
+}
+
+/** @brief Stores a newly discovered camera MAC in ESP32 NVS. */
+void GoProRemote::persistCameraMac(uint8_t slot, const uint8_t* mac) {
+  if (!preferencesReady_) {
+    Serial.println("GoProRemote: camera MAC not persisted; power-on after reboot may not work");
+    return;
+  }
+
+  char key[8];
+  snprintf(key, sizeof(key), "cam%u", static_cast<unsigned>(slot));
+  if (preferences_.putBytes(key, mac, sizeof(cameras_[slot].mac)) !=
+      sizeof(cameras_[slot].mac)) {
+    Serial.printf("GoProRemote: failed to persist camera MAC for slot %u\n",
+                  static_cast<unsigned>(slot + 1));
+  }
+}
+
+/** @brief Persists whether a camera was requested to power off. */
+void GoProRemote::persistCameraPowerState(uint8_t slot, bool powerOffRequested) {
+  if (!preferencesReady_ || slot >= MaxCameras) {
+    if (!preferencesReady_) {
+      Serial.println("GoProRemote: camera power state not persisted");
+    }
+    return;
+  }
+
+  char key[8];
+  snprintf(key, sizeof(key), "off%u", static_cast<unsigned>(slot));
+  if (!preferences_.putBool(key, powerOffRequested)) {
+    Serial.printf("GoProRemote: failed to persist power state for camera slot %u\n",
+                  static_cast<unsigned>(slot + 1));
+  }
+}
+
+/** @brief Sends a wake packet and starts retrying until the camera reconnects. */
+bool GoProRemote::startWakeOnLan(uint8_t slot) {
+  if (slot >= MaxCameras || !cameras_[slot].macKnown) {
+    Serial.println("GoProRemote: wake ignored; camera MAC is not known");
+    return false;
+  }
+  if (wakeSlot_ == static_cast<int8_t>(slot) && wakeAttemptsRemaining_ > 0) {
+    Serial.println("GoProRemote: Wake-on-LAN retries are already in progress");
+    return false;
+  }
+
+  CameraInfo& camera = cameras_[slot];
+  if (!sendWakeOnLan(camera)) {
+    return false;
+  }
+
+  camera.powerOffRequested = false;
+  persistCameraPowerState(slot, false);
+  if (!camera.connected) {
+    wakeSlot_ = static_cast<int8_t>(slot);
+    wakeAttemptsRemaining_ = kWakeOnLanMaxAttempts - 1;
+    nextWakeAttemptAt_ = millis() + kWakeOnLanRetryIntervalMs;
+  } else {
+    wakeSlot_ = -1;
+    wakeAttemptsRemaining_ = 0;
+  }
+  return true;
+}
+
+/** @brief Sends a Wake-on-LAN magic packet to a remembered camera MAC. */
+bool GoProRemote::sendWakeOnLan(const CameraInfo& camera, bool logSuccess) {
+  if (!udpReady_ || !camera.macKnown) {
+    Serial.println("GoProRemote: wake ignored; UDP or remembered camera MAC is unavailable");
+    return false;
+  }
+
+  uint8_t packet[6 + 16 * 6];
+  memset(packet, 0xFF, 6);
+  for (uint8_t repeat = 0; repeat < 16; ++repeat) {
+    memcpy(packet + 6 + repeat * sizeof(camera.mac), camera.mac,
+           sizeof(camera.mac));
+  }
+
+  const int socketFd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (socketFd < 0) {
+    Serial.printf("GoProRemote: failed to create Wake-on-LAN socket (errno %d)\n", errno);
+    return false;
+  }
+
+  const int broadcastEnabled = 1;
+  if (setsockopt(socketFd, SOL_SOCKET, SO_BROADCAST, &broadcastEnabled,
+                 sizeof(broadcastEnabled)) < 0) {
+    Serial.printf("GoProRemote: failed to enable UDP broadcast (errno %d)\n", errno);
+    close(socketFd);
+    return false;
+  }
+
+  sockaddr_in localAddress{};
+  localAddress.sin_family = AF_INET;
+  localAddress.sin_port = 0;
+  localAddress.sin_addr.s_addr = inet_addr("10.71.79.1");
+  if (bind(socketFd, reinterpret_cast<sockaddr*>(&localAddress),
+           sizeof(localAddress)) < 0) {
+    Serial.printf("GoProRemote: failed to bind Wake-on-LAN socket (errno %d)\n", errno);
+    close(socketFd);
+    return false;
+  }
+
+  sockaddr_in destination{};
+  destination.sin_family = AF_INET;
+  destination.sin_port = htons(kWakeOnLanPort);
+  destination.sin_addr.s_addr = inet_addr("10.71.79.255");
+  const int sent = sendto(socketFd, packet, sizeof(packet), 0,
+                          reinterpret_cast<sockaddr*>(&destination),
+                          sizeof(destination));
+  const int sendError = errno;
+  close(socketFd);
+  if (sent != sizeof(packet)) {
+    Serial.printf("GoProRemote: Wake-on-LAN send failed (sent %d/%u, errno %d)\n",
+                  sent, static_cast<unsigned>(sizeof(packet)), sendError);
+    return false;
+  }
+
+  if (logSuccess) {
+    Serial.println("GoProRemote: Wake-on-LAN packet sent to remembered camera");
+  }
+  return true;
+}
+
+/** @brief Sends one scheduled power-off packet without blocking the main loop. */
+void GoProRemote::servicePowerOff() {
+  if (powerOffSlot_ < 0 || powerOffRepeatsRemaining_ == 0 ||
+      static_cast<int32_t>(millis() - nextPowerOffAt_) < 0) {
+    return;
+  }
+
+  CameraInfo& camera = cameras_[powerOffSlot_];
+  if (!camera.connected) {
+    powerOffSlot_ = -1;
+    powerOffRepeatsRemaining_ = 0;
+    return;
+  }
+
+  if (!sendToCamera(camera, kPowerOffCommand, sizeof(kPowerOffCommand))) {
+    powerOffSlot_ = -1;
+    powerOffRepeatsRemaining_ = 0;
+    return;
+  }
+
+  --powerOffRepeatsRemaining_;
+  if (powerOffRepeatsRemaining_ == 0) {
+    powerOffSlot_ = -1;
+  } else {
+    nextPowerOffAt_ = millis() + kPowerOffIntervalMs;
+  }
+}
+
+/** @brief Retries Wake-on-LAN until the selected camera reconnects or the retry limit expires. */
+void GoProRemote::serviceWakeOnLan() {
+  if (wakeSlot_ < 0 || wakeAttemptsRemaining_ == 0) {
+    return;
+  }
+
+  CameraInfo& camera = cameras_[wakeSlot_];
+  if (camera.connected) {
+    Serial.printf("GoProRemote: camera in slot %d reconnected after wake request\n",
+                  wakeSlot_ + 1);
+    wakeSlot_ = -1;
+    wakeAttemptsRemaining_ = 0;
+    return;
+  }
+
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(now - nextWakeAttemptAt_) < 0) {
+    return;
+  }
+
+  if (!sendWakeOnLan(camera, false)) {
+    Serial.println("GoProRemote: Wake-on-LAN retry failed");
+  }
+  --wakeAttemptsRemaining_;
+  if (wakeAttemptsRemaining_ == 0) {
+    Serial.printf("GoProRemote: camera in slot %d did not reconnect after Wake-on-LAN retries\n",
+                  wakeSlot_ + 1);
+    wakeSlot_ = -1;
+    return;
+  }
+  nextWakeAttemptAt_ = now + kWakeOnLanRetryIntervalMs;
 }
 
 /** @brief Stores the camera's latest known recording state. */

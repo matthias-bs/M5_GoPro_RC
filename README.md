@@ -9,12 +9,13 @@ The project separates reusable Wi-Fi/UDP and camera-status handling into the loc
 
 ## Features
 
-- Button A cycles Video, Photo, Burst, and Timelapse on the selected camera.
+- Button A click cycles Video, Photo, Burst, and Timelapse on the selected camera; holding it toggles camera power.
 - Button B starts or stops the selected camera's shutter/recording.
-- Button C cycles through cameras connected to this remote.
+- Button C cycles through cameras previously discovered by this remote, including cameras that are currently offline.
 - Periodic Smart Remote UDP status, battery, and keep-alive requests are sent to connected cameras. User shutter/mode commands target only the selected camera.
 - The screen mirrors the GoPro's LCD, shows the M5 Core battery percentage/charging state, and labels Mode / Rec / Cam with the selected camera's current/total connected position next to Cam.
 - No camera MAC or IP address is entered in the source or by the user. The sketch learns station MAC/IP from Wi-Fi association and DHCP events.
+- Learned camera MAC addresses are saved in ESP32 NVS so an offline camera can be targeted for Wake-on-LAN after a remote reboot.
 - The AP SSID is `HERO-RC-` plus the ESP32 SoftAP MAC address in hex. The reference Smart Remote AP/gateway IP is `10.71.79.1`; camera MAC/IP addresses remain dynamically discovered.
 - The mirrored camera LCD is requested once per second.
 
@@ -37,7 +38,7 @@ arduino-cli upload --fqbn esp32:esp32:m5stack_core -p PORT /path/to/M5_GoPro_RC
 1. Start the remote. The serial monitor prints the generated `HERO-RC-...` SSID.
 2. On the GoPro, choose **Smart Remote** (pairing mode 3) and pair with this remote. Here the M5Stack provides the access point and the camera joins it; the camera's DHCP-assigned address is learned automatically.
 3. If several remotes are nearby, pair with the intended `HERO-RC-...` SSID. Selection among multiple nearby remotes should be verified on the Hero 5.
-4. The remote learns each camera's MAC and DHCP IP when it joins. Button C selects a connected camera; A and B affect only that selected camera.
+4. The remote learns each camera's MAC and DHCP IP when it joins. Button C selects a known camera; A and B affect only that selected camera.
 5. Keep other Wi-Fi clients off the remote AP; each associated station is treated as a camera.
 
 Do not choose **GoPro App** (pairing mode 1) for this sketch. In that mode the camera provides the AP and the controller joins the camera, which is a different connection direction and API from the Smart Remote UDP protocol implemented here. Remo and Bluetooth-Device pairing modes are not implemented.
@@ -48,6 +49,7 @@ The AP uses the reference implementations [GoProRC_ESP32](https://github.com/sep
 
 - The remote requests the camera's small LCD using the Smart Remote `lc` packet once per second and enlarges that image on the M5Stack. The camera LCD includes its remaining photo/video capacity and recording-time information; the sketch intentionally does not duplicate it as text.
 - Battery percentage is requested using the Smart Remote `YY` battery command, interleaved with LCD, status, and keep-alive requests using the cadence from the Hero 5-tested ESP32 remote reference.
+- Hold **Mode/Pwr** to send the Smart Remote power-off command to a connected camera. The next hold sends Wake-on-LAN magic packets using that camera's previously learned MAC; the remote retries once per second for up to 30 seconds or until it reconnects. This power-off/wake cycle has been verified with a HERO5 in Smart Remote mode. The camera must have connected to the remote at least once so its MAC can be learned.
 - Serial output reports camera recording-state changes and battery replies. An unrecognized or missing battery reply is reported once to help diagnose protocol differences.
 
 ## Attributions and protocol references
@@ -61,6 +63,6 @@ Thanks to the authors and maintainers of these projects for publishing protocol 
 
 ## Validation
 
-The reference AP IP has been verified with a Hero 5: the camera returns its current mode/recording state, battery percentage, and LCD image over UDP. Remaining hardware checks include the one-second LCD refresh cadence, multiple-camera selection, and selection among nearby remotes.
+The reference AP IP, mode/recording status, battery percentage, LCD image, and Mode/Pwr power-off/wake cycle have been verified with a Hero 5. Remaining hardware checks include the one-second LCD refresh cadence, multiple-camera selection, and selection among nearby remotes.
 
 Compile with the board and library above.
