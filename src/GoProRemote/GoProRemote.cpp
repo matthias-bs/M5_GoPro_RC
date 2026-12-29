@@ -332,6 +332,10 @@ bool GoProRemote::togglePower(int8_t slot) {
   }
 
   CameraInfo& camera = cameras_[slot];
+  if (powerOffSlot_ == slot && powerOffRepeatsRemaining_ > 0) {
+    Serial.println("GoProRemote: camera power-off sequence is already in progress");
+    return false;
+  }
   if (camera.powerOffRequested || !camera.connected) {
     return startWakeOnLan(static_cast<uint8_t>(slot));
   }
