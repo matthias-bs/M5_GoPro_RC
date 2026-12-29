@@ -469,6 +469,7 @@ void GoProRemote::processCameraEvent(const CameraEvent& event) {
     camera.connected = true;
     camera.macKnown = true;
     camera.powerOffRequested = wasPowerOffRequested;
+    camera.powerOnStatusPending = wasPowerOffRequested;
     memcpy(camera.mac, event.mac, sizeof(camera.mac));
   }
   camera.ip = IPAddress(event.ip);
@@ -593,11 +594,17 @@ void GoProRemote::processStatusResponse(CameraInfo& camera, const uint8_t* packe
   const int8_t cameraSlot = findCameraByMac(camera.mac);
   if (cameraSlot >= 0 && wakeSlot_ == cameraSlot && wakeAttemptsRemaining_ > 0) {
     camera.powerOffRequested = false;
+    camera.powerOnStatusPending = false;
     persistCameraPowerState(static_cast<uint8_t>(cameraSlot), false);
     wakeSlot_ = -1;
     wakeAttemptsRemaining_ = 0;
     Serial.printf("GoProRemote: wake confirmed by status response for camera slot %d\n",
                   cameraSlot + 1);
+  } else if (cameraSlot >= 0 && camera.powerOffRequested && camera.powerOnStatusPending &&
+             powerOffSlot_ != cameraSlot) {
+    camera.powerOffRequested = false;
+    camera.powerOnStatusPending = false;
+    persistCameraPowerState(static_cast<uint8_t>(cameraSlot), false);
   }
   if (packet[14] <= static_cast<uint8_t>(CameraMode::Timelapse)) {
     const CameraMode mode = static_cast<CameraMode>(packet[14]);

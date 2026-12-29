@@ -60,6 +60,7 @@ struct CameraInfo {
   bool connected = false;  ///< True while this camera occupies a connected slot.
   bool macKnown = false;   ///< True after this camera's MAC has been learned or restored.
   bool powerOffRequested = false;  ///< True after this remote has requested camera power-off.
+  bool powerOnStatusPending = false;  ///< Awaiting status after reconnecting a powered-off camera.
   uint8_t mac[6] = {};     ///< Camera's station MAC address.
   IPAddress ip;            ///< Camera's DHCP-assigned IPv4 address.
 
