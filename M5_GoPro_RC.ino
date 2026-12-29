@@ -291,7 +291,13 @@ void setup() {
 /** @brief Polls buttons and services networking and display updates. */
 void loop() {
   M5.update();
+  const uint8_t previousCameraCount = remote.connectedCameraCount();
+  const uint8_t previousCameraPosition = selectedCameraPosition();
   remote.update();
+  if (remote.connectedCameraCount() != previousCameraCount ||
+      selectedCameraPosition() != previousCameraPosition) {
+    displayDirty = true;
+  }
 
   if (selectedCameraSlot >= 0 &&
       remote.cameraAt(static_cast<uint8_t>(selectedCameraSlot)) == nullptr) {
