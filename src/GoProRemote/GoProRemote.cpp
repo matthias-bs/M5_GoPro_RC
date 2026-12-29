@@ -931,6 +931,13 @@ void GoProRemote::serviceWakeOnLan() {
     return;
   }
 
+  --wakeAttemptsRemaining_;
+  if (wakeAttemptsRemaining_ == 0) {
+    Serial.printf("GoProRemote: camera in slot %d did not confirm wake after retries\n",
+                  wakeSlot_ + 1);
+    wakeSlot_ = -1;
+    return;
+  }
   bool sent = false;
   if (camera.connected) {
     camera.statusResponseSeen = false;
@@ -943,13 +950,6 @@ void GoProRemote::serviceWakeOnLan() {
     if (!sent) {
       Serial.println("GoProRemote: Wake-on-LAN retry failed");
     }
-  }
-  --wakeAttemptsRemaining_;
-  if (wakeAttemptsRemaining_ == 0) {
-    Serial.printf("GoProRemote: camera in slot %d did not confirm wake after retries\n",
-                  wakeSlot_ + 1);
-    wakeSlot_ = -1;
-    return;
   }
   nextWakeAttemptAt_ = now + kWakeOnLanRetryIntervalMs;
 }
