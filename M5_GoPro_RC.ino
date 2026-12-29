@@ -280,15 +280,17 @@ void cancelForgetSequence(const char* reason) {
   Serial.printf("GoProRemote: forget cancelled (%s)\n", reason);
 }
 
-/** @brief Arms forgetting the selected offline camera and displays confirmation labels. */
+/** @brief Arms forgetting the selected powered-off camera and displays confirmation labels. */
 void armForgetSequence() {
   if (selectedCameraSlot < 0 ||
       !remote.cameraKnownAt(static_cast<uint8_t>(selectedCameraSlot))) {
     Serial.println("GoProRemote: no remembered camera selected to forget");
     return;
   }
-  if (remote.cameraAt(static_cast<uint8_t>(selectedCameraSlot)) != nullptr) {
-    Serial.println("GoProRemote: power off the selected camera before forgetting it");
+  const gopro::CameraInfo* camera =
+      remote.cameraAt(static_cast<uint8_t>(selectedCameraSlot));
+  if (camera != nullptr && !camera->powerOffRequested) {
+    Serial.println("GoProRemote: request power-off before forgetting the selected camera");
     return;
   }
 

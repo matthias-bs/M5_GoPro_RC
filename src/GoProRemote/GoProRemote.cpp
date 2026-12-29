@@ -359,14 +359,14 @@ bool GoProRemote::togglePower(int8_t slot) {
   return true;
 }
 
-/** @brief Removes an offline camera's remembered identity and saved power state. */
+/** @brief Removes a powered-off camera's remembered identity and saved power state. */
 bool GoProRemote::forgetCamera(int8_t slot) {
   if (slot < 0 || slot >= MaxCameras || !cameras_[slot].macKnown) {
     Serial.println("GoProRemote: forget ignored; camera is not remembered");
     return false;
   }
-  if (cameras_[slot].connected) {
-    Serial.println("GoProRemote: power off the camera before forgetting it");
+  if (cameras_[slot].connected && !cameras_[slot].powerOffRequested) {
+    Serial.println("GoProRemote: request camera power-off before forgetting it");
     return false;
   }
   if (!preferencesReady_) {

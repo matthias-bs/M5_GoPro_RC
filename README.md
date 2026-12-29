@@ -39,7 +39,7 @@ arduino-cli upload --fqbn esp32:esp32:m5stack_core -p PORT /path/to/M5_GoPro_RC
 2. On the GoPro, choose **Smart Remote** (pairing mode 3) and pair with this remote. Here the M5Stack provides the access point and the camera joins it; the camera's DHCP-assigned address is learned automatically.
 3. If several remotes are nearby, pair with the intended `HERO-RC-...` SSID. Selection among multiple nearby remotes should be verified on the Hero 5.
 4. The remote learns each camera's MAC and DHCP IP when it joins. Button C selects a known camera; A and B affect only that selected camera.
-5. To free a remembered-camera slot, power off that camera, select its offline slot with C, then long-press C and press C again to forget it. A/B or a 10-second timeout cancels the confirmation.
+5. To free a remembered-camera slot, power off that camera (or use Mode/Pwr to request power-off), select it with C, then long-press C and press C again to forget it. A/B or a 10-second timeout cancels the confirmation.
 6. Keep other Wi-Fi clients off the remote AP; each associated station is treated as a camera.
 
 Do not choose **GoPro App** (pairing mode 1) for this sketch. In that mode the camera provides the AP and the controller joins the camera, which is a different connection direction and API from the Smart Remote UDP protocol implemented here. Remo and Bluetooth-Device pairing modes are not implemented.
