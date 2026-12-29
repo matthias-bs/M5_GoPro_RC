@@ -1,0 +1,66 @@
+> [!CAUTION]
+> Parts of this project were created or assisted by AI tools.
+
+# M5Stack Core Basic GoPro Remote
+
+An Arduino sketch for controlling GoPro Hero 5 cameras from an M5Stack Core Basic. The M5Stack buttons operate a selected camera; camera MAC addresses and DHCP-assigned IP addresses are discovered automatically.
+
+The project separates reusable Wi-Fi/UDP and camera-status handling into the local `src/GoProRemote` library. The `.ino` contains only M5Stack startup, button handling, camera selection, and display rendering.
+
+## Features
+
+- Button A cycles Video, Photo, Burst, and Timelapse on the selected camera.
+- Button B starts or stops the selected camera's shutter/recording.
+- Button C cycles through cameras connected to this remote.
+- Periodic Smart Remote UDP status, battery, and keep-alive requests are sent to connected cameras. User shutter/mode commands target only the selected camera.
+- The screen mirrors the GoPro's LCD, shows the M5 Core battery percentage/charging state, and labels Mode / Rec / Cam with the selected camera's current/total connected position next to Cam.
+- No camera MAC or IP address is entered in the source or by the user. The sketch learns station MAC/IP from Wi-Fi association and DHCP events.
+- The AP SSID is `HERO-RC-` plus the ESP32 SoftAP MAC address in hex. The reference Smart Remote AP/gateway IP is `10.71.79.1`; camera MAC/IP addresses remain dynamically discovered.
+- The mirrored camera LCD is requested once per second.
+
+## Build and upload
+
+1. In the Arduino IDE, install the Espressif ESP32 Arduino core.
+2. Install **M5Unified** with Arduino Library Manager.
+3. Select **M5Stack-Core-ESP32** (M5Stack Core Basic) and the connected port.
+4. Open `M5_GoPro_RC.ino`, compile, and upload.
+
+With Arduino CLI:
+
+```sh
+arduino-cli compile --fqbn esp32:esp32:m5stack_core /path/to/M5_GoPro_RC
+arduino-cli upload --fqbn esp32:esp32:m5stack_core -p PORT /path/to/M5_GoPro_RC
+```
+
+## Pairing and use
+
+1. Start the remote. The serial monitor prints the generated `HERO-RC-...` SSID.
+2. On the GoPro, choose **Smart Remote** (pairing mode 3) and pair with this remote. Here the M5Stack provides the access point and the camera joins it; the camera's DHCP-assigned address is learned automatically.
+3. If several remotes are nearby, pair with the intended `HERO-RC-...` SSID. Selection among multiple nearby remotes should be verified on the Hero 5.
+4. The remote learns each camera's MAC and DHCP IP when it joins. Button C selects a connected camera; A and B affect only that selected camera.
+5. Keep other Wi-Fi clients off the remote AP; each associated station is treated as a camera.
+
+Do not choose **GoPro App** (pairing mode 1) for this sketch. In that mode the camera provides the AP and the controller joins the camera, which is a different connection direction and API from the Smart Remote UDP protocol implemented here. Remo and Bluetooth-Device pairing modes are not implemented.
+
+The AP uses the reference implementations [GoProRC_ESP32](https://github.com/sepp89117/GoProRC_ESP32) and [GoPro ESP32 TFT Touch-Control](https://github.com/sepp89117/GoPro_ESP32_TFT_Touch-Control)'s `10.71.79.1` address because the ESP32-default SoftAP accepted commands but received no camera status or battery replies in hardware testing. This is an internal protocol compatibility value; it is not a camera address or a setting the user needs to enter.
+
+## Telemetry notes
+
+- The remote requests the camera's small LCD using the Smart Remote `lc` packet once per second and enlarges that image on the M5Stack. The camera LCD includes its remaining photo/video capacity and recording-time information; the sketch intentionally does not duplicate it as text.
+- Battery percentage is requested using the Smart Remote `YY` battery command, interleaved with LCD, status, and keep-alive requests using the cadence from the Hero 5-tested ESP32 remote reference.
+- Serial output reports camera recording-state changes and battery replies. An unrecognized or missing battery reply is reported once to help diagnose protocol differences.
+
+## Attributions and protocol references
+
+Thanks to the authors and maintainers of these projects for publishing protocol research and working examples. The Smart Remote connection and UDP packet behavior were informed especially by the GoProRC_ESP32 and GoPro ESP32 TFT Touch Control projects; goprowifihack provided GoPro Wi-Fi API background, and gopro-remote-stickC provided an M5Stack remote-control reference.
+
+- [GoProRC_ESP32](https://github.com/sepp89117/GoProRC_ESP32) — Smart Remote access point, UDP command/heartbeat packets, and camera connection model.
+- [GoPro ESP32 TFT Touch Control](https://github.com/sepp89117/GoPro_ESP32_TFT_Touch-Control) — Hero 5-tested Smart Remote status and battery request behavior.
+- [goprowifihack](https://github.com/KonradIT/goprowifihack) — GoPro App-mode Wi-Fi API reference; its HTTP status endpoint is not used by this Smart Remote sketch.
+- [gopro-remote-stickC](https://github.com/jesuslg123/gopro-remote-stickC) — M5Stack/GoPro remote UI and battery-status reference.
+
+## Validation
+
+The reference AP IP has been verified with a Hero 5: the camera returns its current mode/recording state, battery percentage, and LCD image over UDP. Remaining hardware checks include the one-second LCD refresh cadence, multiple-camera selection, and selection among nearby remotes.
+
+Compile with the board and library above.
