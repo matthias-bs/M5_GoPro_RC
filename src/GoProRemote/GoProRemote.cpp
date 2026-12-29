@@ -807,13 +807,10 @@ bool GoProRemote::startWakeOnLan(uint8_t slot) {
   wakeSlot_ = static_cast<int8_t>(slot);
   wakeAttemptsRemaining_ = kWakeOnLanMaxAttempts;
 
-  bool sent = false;
-  if (camera.connected) {
-    sent = sendToCamera(camera, kStatusCommand, sizeof(kStatusCommand));
-  } else {
-    sent = sendWakeOnLan(camera);
-  }
-  if (!sent) {
+  const bool wakePacketSent = sendWakeOnLan(camera);
+  const bool statusRequestSent =
+      camera.connected && sendToCamera(camera, kStatusCommand, sizeof(kStatusCommand));
+  if (!wakePacketSent && !statusRequestSent) {
     wakeSlot_ = -1;
     wakeAttemptsRemaining_ = 0;
     return false;
@@ -942,17 +939,14 @@ void GoProRemote::serviceWakeOnLan() {
     wakeSlot_ = -1;
     return;
   }
-  bool sent = false;
+  const bool wakePacketSent = sendWakeOnLan(camera, false);
+  if (!wakePacketSent) {
+    Serial.println("GoProRemote: Wake-on-LAN retry failed");
+  }
   if (camera.connected) {
     camera.statusResponseSeen = false;
-    sent = sendToCamera(camera, kStatusCommand, sizeof(kStatusCommand));
-    if (!sent) {
+    if (!sendToCamera(camera, kStatusCommand, sizeof(kStatusCommand))) {
       Serial.println("GoProRemote: status request retry failed while confirming wake");
-    }
-  } else {
-    sent = sendWakeOnLan(camera, false);
-    if (!sent) {
-      Serial.println("GoProRemote: Wake-on-LAN retry failed");
     }
   }
   nextWakeAttemptAt_ = now + kWakeOnLanRetryIntervalMs;

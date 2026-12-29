@@ -330,13 +330,13 @@ class GoProRemote {
    */
   bool sendWakeOnLan(const CameraInfo& camera, bool logSuccess = true);
 
-  /** @brief Starts a wake request and schedules retries if the camera is offline. */
+  /** @brief Starts a wake request and schedules WoL/status retries until confirmed. */
   bool startWakeOnLan(uint8_t slot);
 
   /** @brief Sends the next scheduled camera power-off packet without blocking. */
   void servicePowerOff();
 
-  /** @brief Retries a wake packet until the camera reconnects or retries expire. */
+  /** @brief Retries WoL and status requests until wake is confirmed or retries expire. */
   void serviceWakeOnLan();
 
   CameraInfo cameras_[MaxCameras] = {};  ///< Camera state indexed by assigned slot.
