@@ -331,6 +331,11 @@ bool GoProRemote::togglePower(int8_t slot) {
     return false;
   }
 
+  if (wakeSlot_ >= 0 && wakeAttemptsRemaining_ > 0) {
+    Serial.println("GoProRemote: Wake-on-LAN confirmation is already in progress");
+    return false;
+  }
+
   CameraInfo& camera = cameras_[slot];
   if (powerOffSlot_ == slot && powerOffRepeatsRemaining_ > 0) {
     Serial.println("GoProRemote: camera power-off sequence is already in progress");
@@ -338,11 +343,6 @@ bool GoProRemote::togglePower(int8_t slot) {
   }
   if (camera.powerOffRequested || !camera.connected) {
     return startWakeOnLan(static_cast<uint8_t>(slot));
-  }
-
-  if (powerOffRepeatsRemaining_ > 0) {
-    Serial.println("GoProRemote: camera power-off sequence is already in progress");
-    return false;
   }
 
   powerOffSlot_ = slot;
@@ -468,11 +468,8 @@ void GoProRemote::processCameraEvent(const CameraEvent& event) {
     camera = CameraInfo{};
     camera.connected = true;
     camera.macKnown = true;
-    camera.powerOffRequested = false;
+    camera.powerOffRequested = wasPowerOffRequested;
     memcpy(camera.mac, event.mac, sizeof(camera.mac));
-    if (wasPowerOffRequested) {
-      persistCameraPowerState(static_cast<uint8_t>(slot), false);
-    }
   }
   camera.ip = IPAddress(event.ip);
 
@@ -593,6 +590,15 @@ void GoProRemote::processStatusResponse(CameraInfo& camera, const uint8_t* packe
 
   camera.statusResponseSeen = true;
   camera.statusDiagnosticLogged = false;
+  const int8_t cameraSlot = findCameraByMac(camera.mac);
+  if (cameraSlot >= 0 && wakeSlot_ == cameraSlot && wakeAttemptsRemaining_ > 0) {
+    camera.powerOffRequested = false;
+    persistCameraPowerState(static_cast<uint8_t>(cameraSlot), false);
+    wakeSlot_ = -1;
+    wakeAttemptsRemaining_ = 0;
+    Serial.printf("GoProRemote: wake confirmed by status response for camera slot %d\n",
+                  cameraSlot + 1);
+  }
   if (packet[14] <= static_cast<uint8_t>(CameraMode::Timelapse)) {
     const CameraMode mode = static_cast<CameraMode>(packet[14]);
     if (camera.mode != mode) {
@@ -786,22 +792,32 @@ bool GoProRemote::startWakeOnLan(uint8_t slot) {
     Serial.println("GoProRemote: Wake-on-LAN retries are already in progress");
     return false;
   }
-
-  CameraInfo& camera = cameras_[slot];
-  if (!sendWakeOnLan(camera)) {
+  if (powerOffSlot_ == static_cast<int8_t>(slot) &&
+      powerOffRepeatsRemaining_ > 0) {
+    Serial.println("GoProRemote: wait for the power-off sequence before waking the camera");
     return false;
   }
 
-  camera.powerOffRequested = false;
-  persistCameraPowerState(slot, false);
-  if (!camera.connected) {
-    wakeSlot_ = static_cast<int8_t>(slot);
-    wakeAttemptsRemaining_ = kWakeOnLanMaxAttempts - 1;
-    nextWakeAttemptAt_ = millis() + kWakeOnLanRetryIntervalMs;
+  CameraInfo& camera = cameras_[slot];
+  camera.statusResponseSeen = false;
+  wakeSlot_ = static_cast<int8_t>(slot);
+  wakeAttemptsRemaining_ = kWakeOnLanMaxAttempts;
+
+  bool sent = false;
+  if (camera.connected) {
+    sent = sendToCamera(camera, kStatusCommand, sizeof(kStatusCommand));
   } else {
+    sent = sendWakeOnLan(camera);
+  }
+  if (!sent) {
     wakeSlot_ = -1;
     wakeAttemptsRemaining_ = 0;
+    return false;
   }
+
+  nextWakeAttemptAt_ = millis() + kWakeOnLanRetryIntervalMs;
+  Serial.printf("GoProRemote: waiting for camera status to confirm wake in slot %u\n",
+                static_cast<unsigned>(slot + 1));
   return true;
 }
 
@@ -900,8 +916,10 @@ void GoProRemote::serviceWakeOnLan() {
   }
 
   CameraInfo& camera = cameras_[wakeSlot_];
-  if (camera.connected) {
-    Serial.printf("GoProRemote: camera in slot %d reconnected after wake request\n",
+  if (camera.connected && camera.statusResponseSeen) {
+    camera.powerOffRequested = false;
+    persistCameraPowerState(static_cast<uint8_t>(wakeSlot_), false);
+    Serial.printf("GoProRemote: wake confirmed by status response for camera slot %d\n",
                   wakeSlot_ + 1);
     wakeSlot_ = -1;
     wakeAttemptsRemaining_ = 0;
@@ -913,12 +931,22 @@ void GoProRemote::serviceWakeOnLan() {
     return;
   }
 
-  if (!sendWakeOnLan(camera, false)) {
-    Serial.println("GoProRemote: Wake-on-LAN retry failed");
+  bool sent = false;
+  if (camera.connected) {
+    camera.statusResponseSeen = false;
+    sent = sendToCamera(camera, kStatusCommand, sizeof(kStatusCommand));
+    if (!sent) {
+      Serial.println("GoProRemote: status request retry failed while confirming wake");
+    }
+  } else {
+    sent = sendWakeOnLan(camera, false);
+    if (!sent) {
+      Serial.println("GoProRemote: Wake-on-LAN retry failed");
+    }
   }
   --wakeAttemptsRemaining_;
   if (wakeAttemptsRemaining_ == 0) {
-    Serial.printf("GoProRemote: camera in slot %d did not reconnect after Wake-on-LAN retries\n",
+    Serial.printf("GoProRemote: camera in slot %d did not confirm wake after retries\n",
                   wakeSlot_ + 1);
     wakeSlot_ = -1;
     return;

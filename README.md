@@ -50,7 +50,7 @@ The AP uses the reference implementations [GoProRC_ESP32](https://github.com/sep
 
 - The remote requests the camera's small LCD using the Smart Remote `lc` packet once per second and enlarges that image on the M5Stack. The camera LCD includes its remaining photo/video capacity and recording-time information; the sketch intentionally does not duplicate it as text.
 - Battery percentage is requested using the Smart Remote `YY` battery command, interleaved with LCD, status, and keep-alive requests using the cadence from the Hero 5-tested ESP32 remote reference.
-- Hold **Mode/Pwr** to send the Smart Remote power-off command to a connected camera. The next hold sends Wake-on-LAN magic packets using that camera's previously learned MAC; the remote retries once per second for up to 30 seconds or until it reconnects. This power-off/wake cycle has been verified with a HERO5 in Smart Remote mode. The camera must have connected to the remote at least once so its MAC can be learned.
+- Hold **Mode/Pwr** to send the Smart Remote power-off command to a connected camera. The next hold sends Wake-on-LAN magic packets using that camera's previously learned MAC; the remote retries once per second for up to 30 seconds or until a valid camera status response confirms wake. A DHCP lease alone does not count as wake confirmation. This power-off/wake cycle has been verified with a HERO5 in Smart Remote mode. The camera must have connected to the remote at least once so its MAC can be learned.
 - Serial output reports camera recording-state changes and battery replies. An unrecognized or missing battery reply is reported once to help diagnose protocol differences.
 
 ## Attributions and protocol references
