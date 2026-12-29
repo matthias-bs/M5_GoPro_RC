@@ -129,6 +129,7 @@ void drawM5BatteryStatus(bool force = false) {
   constexpr int16_t areaX = 243;
   constexpr int16_t areaY = 0;
   M5.Display.fillRect(areaX, areaY, M5.Display.width() - areaX, 34, TFT_BLACK);
+  renderedRecordingSlot = -2;
 
   constexpr int16_t iconX = 247;
   constexpr int16_t iconY = 8;
