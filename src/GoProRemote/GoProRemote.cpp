@@ -741,7 +741,7 @@ bool GoProRemote::startWakeOnLan(uint8_t slot) {
     Serial.println("GoProRemote: wake ignored; camera MAC is not known");
     return false;
   }
-  if (wakeSlot_ == static_cast<int8_t>(slot) && wakeAttemptsRemaining_ > 0) {
+  if (wakeSlot_ >= 0 && wakeAttemptsRemaining_ > 0) {
     Serial.println("GoProRemote: Wake-on-LAN retries are already in progress");
     return false;
   }
