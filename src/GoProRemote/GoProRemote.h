@@ -29,6 +29,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
 
@@ -57,6 +58,8 @@ enum class CameraMode : uint8_t {
  */
 struct CameraInfo {
   bool connected = false;  ///< True while this camera occupies a connected slot.
+  bool macKnown = false;   ///< True after this camera's MAC has been learned or restored.
+  bool powerOffRequested = false;  ///< True after this remote has requested camera power-off.
   uint8_t mac[6] = {};     ///< Camera's station MAC address.
   IPAddress ip;            ///< Camera's DHCP-assigned IPv4 address.
 
@@ -126,6 +129,9 @@ class GoProRemote {
   /** @brief Counts cameras currently connected to the access point. */
   uint8_t connectedCameraCount() const;
 
+  /** @brief Counts camera MAC addresses learned or restored from storage. */
+  uint8_t knownCameraCount() const;
+
   /**
    * @brief Gets the camera at a slot if that slot is connected.
    * @param slot Zero-based camera slot.
@@ -134,11 +140,25 @@ class GoProRemote {
   const CameraInfo* cameraAt(uint8_t slot) const;
 
   /**
+   * @brief Reports whether a slot identifies a camera, even if it is offline.
+   * @param slot Zero-based camera slot.
+   * @return True if the camera MAC is known.
+   */
+  bool cameraKnownAt(uint8_t slot) const;
+
+  /**
    * @brief Finds the next connected camera slot, wrapping at the last slot.
    * @param currentSlot Current zero-based slot, or -1 to select the first camera.
    * @return Next connected slot, or -1 if no camera is connected.
    */
   int8_t nextConnectedCamera(int8_t currentSlot) const;
+
+  /**
+   * @brief Finds the next known camera slot, including offline cameras.
+   * @param currentSlot Current zero-based slot, or -1 to select the first camera.
+   * @return Next known slot, or -1 if no camera MAC is known.
+   */
+  int8_t nextKnownCamera(int8_t currentSlot) const;
 
   /**
    * @brief Sends a capture-mode command to one connected camera.
@@ -154,6 +174,20 @@ class GoProRemote {
    * @return True if a command was sent; false if the camera or transport is unavailable.
    */
   bool toggleShutter(int8_t slot);
+
+  /**
+   * @brief Powers off a connected camera or sends a wake packet if it is offline.
+   * @param slot Zero-based camera slot with a learned MAC address.
+   * @return True if the power-off sequence was queued or wake packet sent.
+   */
+  bool togglePower(int8_t slot);
+
+  /**
+   * @brief Forgets an offline camera and removes its saved MAC/power state.
+   * @param slot Zero-based camera slot.
+   * @return True if the camera was forgotten; false if unknown, connected, or storage failed.
+   */
+  bool forgetCamera(int8_t slot);
 
  private:
   /** @brief Type of Wi-Fi association event queued for processing in update(). */
@@ -272,9 +306,44 @@ class GoProRemote {
    */
   void updateRecordingState(CameraInfo& camera, bool recording);
 
+  /** @brief Restores previously discovered camera MAC addresses from NVS. */
+  void loadKnownCameraMacs();
+
+  /**
+   * @brief Persists a discovered camera MAC in its assigned slot.
+   * @param slot Zero-based camera slot.
+   * @param mac Six-byte station MAC address.
+   */
+  void persistCameraMac(uint8_t slot, const uint8_t* mac);
+
+  /**
+   * @brief Persists a camera's requested power state in NVS.
+   * @param slot Zero-based camera slot.
+   * @param powerOffRequested True if the remote requested camera power-off.
+   */
+  void persistCameraPowerState(uint8_t slot, bool powerOffRequested);
+
+  /**
+   * @brief Sends a Wake-on-LAN magic packet to a remembered camera.
+   * @param camera Camera state containing the learned MAC address.
+   * @return True if the broadcast packet was sent successfully.
+   */
+  bool sendWakeOnLan(const CameraInfo& camera, bool logSuccess = true);
+
+  /** @brief Starts a wake request and schedules WoL/status retries until confirmed. */
+  bool startWakeOnLan(uint8_t slot);
+
+  /** @brief Sends the next scheduled camera power-off packet without blocking. */
+  void servicePowerOff();
+
+  /** @brief Retries WoL and status requests until wake is confirmed or retries expire. */
+  void serviceWakeOnLan();
+
   CameraInfo cameras_[MaxCameras] = {};  ///< Camera state indexed by assigned slot.
   WiFiUDP udp_;                           ///< UDP transport bound to the remote port.
   QueueHandle_t wifiEventQueue_ = nullptr;  ///< Queue for asynchronous AP events.
+  Preferences preferences_;               ///< Persistent store for discovered camera MACs.
+  bool preferencesReady_ = false;         ///< Whether the camera-MAC store is available.
 
   char accessPointName_[33] = {};  ///< Generated access point SSID.
   bool accessPointReady_ = false;  ///< Whether AP startup succeeded.
@@ -286,6 +355,12 @@ class GoProRemote {
   bool sendBatteryOnAlternateHeartbeat_ = false;  ///< Alternates battery and keep-alive requests.
   uint32_t lastLcdRequestAt_ = 0;  ///< Millis timestamp of the last LCD request.
   uint32_t lastHeartbeatAt_ = 0;   ///< Millis timestamp of the last heartbeat request.
+  int8_t powerOffSlot_ = -1;       ///< Camera slot receiving repeated power-off commands.
+  uint8_t powerOffRepeatsRemaining_ = 0;  ///< Number of power-off packets still scheduled.
+  uint32_t nextPowerOffAt_ = 0;    ///< Earliest millis timestamp for the next power-off packet.
+  int8_t wakeSlot_ = -1;           ///< Offline camera currently being woken.
+  uint8_t wakeAttemptsRemaining_ = 0;  ///< Remaining retry packets for the current wake.
+  uint32_t nextWakeAttemptAt_ = 0;  ///< Millis timestamp for the next wake retry.
 };
 
 /**

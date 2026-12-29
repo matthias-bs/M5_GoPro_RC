@@ -35,7 +35,7 @@ namespace {
 /// GoPro transport, camera discovery, and Smart Remote protocol manager.
 gopro::GoProRemote remote;
 
-/// Zero-based slot of the camera currently selected by the user, or -1 if none.
+/// Zero-based slot of the selected known camera, including an offline camera, or -1.
 int8_t selectedCameraSlot = -1;
 
 /// Camera slot represented by the LCD image currently drawn, or -2 to force redraw.
@@ -62,9 +62,21 @@ bool renderedRecordingActive = false;
 /// True when the screen needs a full redraw.
 bool displayDirty = true;
 
+/// True while waiting for the user to confirm forgetting an offline camera.
+bool forgetConfirmationPending = false;
+
+/// Slot of the camera selected when the forget confirmation was armed.
+int8_t forgetConfirmationSlot = -1;
+
+/// Millis timestamp when the forget confirmation was armed.
+uint32_t forgetConfirmationStartedAt = 0;
+
+/// Time allowed to confirm a forget operation before it is cancelled.
+constexpr uint32_t kForgetConfirmationTimeoutMs = 10000;
+
 /**
- * @brief Gets the selected camera's one-based position among connected cameras.
- * @return Position in the connected-camera list, or zero if no camera is selected.
+ * @brief Gets the selected camera's one-based position among known cameras.
+ * @return Position in the known-camera list, or zero if no camera is selected.
  */
 uint8_t selectedCameraPosition() {
   if (selectedCameraSlot < 0) {
@@ -73,7 +85,7 @@ uint8_t selectedCameraPosition() {
 
   uint8_t position = 0;
   for (uint8_t slot = 0; slot < gopro::GoProRemote::MaxCameras; ++slot) {
-    if (remote.cameraAt(slot) != nullptr) {
+    if (remote.cameraKnownAt(slot)) {
       ++position;
       if (slot == selectedCameraSlot) {
         return position;
@@ -83,18 +95,29 @@ uint8_t selectedCameraPosition() {
   return 0;
 }
 
-/** @brief Draws the button labels and selected camera's current/total position. */
+/** @brief Draws button labels and the selected camera's position among known cameras. */
 void drawButtonLabels() {
   M5.Display.fillRect(0, 213, M5.Display.width(), 25, TFT_BLACK);
   M5.Display.setTextSize(2);
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
-  M5.Display.setCursor(41, 217);
-  M5.Display.print("Mode");
+
+  if (forgetConfirmationPending) {
+    M5.Display.setCursor(29, 217);
+    M5.Display.print("Cancel");
+    M5.Display.setCursor(124, 217);
+    M5.Display.print("Cancel");
+    M5.Display.setCursor(225, 217);
+    M5.Display.print("Forget?");
+    return;
+  }
+
+  M5.Display.setCursor(17, 217);
+  M5.Display.print("Mode/Pwr");
   M5.Display.setCursor(142, 217);
   M5.Display.print("Rec");
   char cameraLabel[12];
   const uint8_t current = selectedCameraPosition();
-  const uint8_t total = remote.connectedCameraCount();
+  const uint8_t total = remote.knownCameraCount();
   if (current > 0) {
     snprintf(cameraLabel, sizeof(cameraLabel), "Cam %u/%u",
              static_cast<unsigned>(current), static_cast<unsigned>(total));
@@ -128,32 +151,34 @@ void drawM5BatteryStatus(bool force = false) {
 
   constexpr int16_t areaX = 243;
   constexpr int16_t areaY = 0;
-  M5.Display.fillRect(areaX, areaY, M5.Display.width() - areaX, 34, TFT_BLACK);
+  M5.Display.fillRect(areaX, areaY, M5.Display.width() - areaX, 60, TFT_BLACK);
   renderedRecordingSlot = -2;
-
-  constexpr int16_t iconX = 247;
-  constexpr int16_t iconY = 8;
-  M5.Display.drawRect(iconX, iconY, 18, 12, TFT_WHITE);
-  M5.Display.fillRect(iconX + 18, iconY + 3, 3, 6, TFT_WHITE);
-  if (level >= 0) {
-    const int16_t fillWidth = (14 * level) / 100;
-    if (fillWidth > 0) {
-      M5.Display.fillRect(iconX + 2, iconY + 2, fillWidth, 8,
-                          charging ? TFT_GREEN : TFT_CYAN);
-    }
-  }
 
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
   M5.Display.setTextSize(2);
-  M5.Display.setCursor(271, 2);
+  M5.Display.setCursor(258, 2);
   if (level >= 0) {
     M5.Display.printf("%ld%%", static_cast<long>(level));
   } else {
     M5.Display.print("--%");
   }
+
+  constexpr int16_t iconX = 254;
+  constexpr int16_t iconY = 24;
+  constexpr int16_t iconWidth = 48;
+  constexpr int16_t iconHeight = 20;
+  M5.Display.drawRect(iconX, iconY, iconWidth, iconHeight, TFT_WHITE);
+  M5.Display.fillRect(iconX + iconWidth, iconY + 6, 5, 8, TFT_WHITE);
+  if (level >= 0) {
+    const int16_t fillWidth = (42 * level) / 100;
+    if (fillWidth > 0) {
+      M5.Display.fillRect(iconX + 3, iconY + 3, fillWidth, 14, TFT_GREEN);
+    }
+  }
+
   if (charging) {
     M5.Display.setTextSize(1);
-    M5.Display.setCursor(272, 21);
+    M5.Display.setCursor(272, 47);
     M5.Display.print("CHG");
   }
 
@@ -176,7 +201,7 @@ void drawRecordingIndicator(bool force = false) {
   }
 
   constexpr int16_t dotX = 279;
-  constexpr int16_t dotY = 64;
+  constexpr int16_t dotY = 84;
   constexpr int16_t dotRadius = 20;
   M5.Display.fillCircle(dotX, dotY, dotRadius, TFT_BLACK);
   if (active) {
@@ -238,18 +263,85 @@ void drawScreen() {
   displayDirty = false;
 }
 
-/** @brief Advances selection to the next connected camera, wrapping at the end. */
+/** @brief Advances selection to the next known camera, including offline cameras. */
 void selectNextCamera() {
-  const int8_t next = remote.nextConnectedCamera(selectedCameraSlot);
+  const int8_t next = remote.nextKnownCamera(selectedCameraSlot);
   if (next >= 0) {
     selectedCameraSlot = next;
     displayDirty = true;
   }
 }
 
+/** @brief Cancels an armed forget operation and restores the normal button labels. */
+void cancelForgetSequence(const char* reason) {
+  forgetConfirmationPending = false;
+  forgetConfirmationSlot = -1;
+  displayDirty = true;
+  Serial.printf("GoProRemote: forget cancelled (%s)\n", reason);
+}
+
+/** @brief Arms forgetting the selected powered-off camera and displays confirmation labels. */
+void armForgetSequence() {
+  if (selectedCameraSlot < 0 ||
+      !remote.cameraKnownAt(static_cast<uint8_t>(selectedCameraSlot))) {
+    Serial.println("GoProRemote: no remembered camera selected to forget");
+    return;
+  }
+  const gopro::CameraInfo* camera =
+      remote.cameraAt(static_cast<uint8_t>(selectedCameraSlot));
+  if (camera != nullptr && !camera->powerOffRequested) {
+    Serial.println("GoProRemote: request power-off before forgetting the selected camera");
+    return;
+  }
+
+  forgetConfirmationPending = true;
+  forgetConfirmationSlot = selectedCameraSlot;
+  forgetConfirmationStartedAt = millis();
+  displayDirty = true;
+  Serial.println("GoProRemote: press C to forget; press A or B to cancel (10 seconds)");
+}
+
+/** @brief Confirms the armed forget operation and selects another remembered camera. */
+void confirmForgetSequence() {
+  const int8_t slot = forgetConfirmationSlot;
+  forgetConfirmationPending = false;
+  forgetConfirmationSlot = -1;
+
+  if (slot < 0 || !remote.forgetCamera(slot)) {
+    Serial.println("GoProRemote: forget operation failed");
+    displayDirty = true;
+    return;
+  }
+
+  if (selectedCameraSlot == slot) {
+    selectedCameraSlot = -1;
+    selectNextCamera();
+  }
+  displayDirty = true;
+}
+
 /** @brief Handles mode, shutter, and camera-selection button clicks. */
 void handleButtons() {
-  if (M5.BtnA.wasClicked()) {
+  if (forgetConfirmationPending) {
+    if (M5.BtnA.wasClicked() || M5.BtnA.wasHold() ||
+        M5.BtnB.wasClicked() || M5.BtnB.wasHold()) {
+      cancelForgetSequence("A/B pressed");
+      return;
+    }
+    if (M5.BtnC.wasClicked()) {
+      confirmForgetSequence();
+    }
+    return;
+  }
+
+  if (M5.BtnC.wasHold()) {
+    armForgetSequence();
+    return;
+  }
+
+  if (M5.BtnA.wasHold()) {
+    remote.togglePower(selectedCameraSlot);
+  } else if (M5.BtnA.wasClicked()) {
     const gopro::CameraInfo* camera =
         selectedCameraSlot >= 0 ? remote.cameraAt(selectedCameraSlot) : nullptr;
     if (camera != nullptr) {
@@ -293,21 +385,26 @@ void setup() {
 /** @brief Polls buttons and services networking and display updates. */
 void loop() {
   M5.update();
-  const uint8_t previousCameraCount = remote.connectedCameraCount();
+  const uint8_t previousCameraCount = remote.knownCameraCount();
   const uint8_t previousCameraPosition = selectedCameraPosition();
   remote.update();
-  if (remote.connectedCameraCount() != previousCameraCount ||
+  if (remote.knownCameraCount() != previousCameraCount ||
       selectedCameraPosition() != previousCameraPosition) {
     displayDirty = true;
   }
 
+  if (forgetConfirmationPending &&
+      millis() - forgetConfirmationStartedAt >= kForgetConfirmationTimeoutMs) {
+    cancelForgetSequence("confirmation timed out");
+  }
+
   if (selectedCameraSlot >= 0 &&
-      remote.cameraAt(static_cast<uint8_t>(selectedCameraSlot)) == nullptr) {
+      !remote.cameraKnownAt(static_cast<uint8_t>(selectedCameraSlot))) {
     selectedCameraSlot = -1;
     selectNextCamera();
     displayDirty = true;
   }
-  if (selectedCameraSlot < 0 && remote.connectedCameraCount() > 0) {
+  if (selectedCameraSlot < 0 && remote.knownCameraCount() > 0) {
     selectNextCamera();
   }
 
