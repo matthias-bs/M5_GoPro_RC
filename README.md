@@ -74,6 +74,6 @@ Thanks to the authors and maintainers of these projects for publishing protocol 
 
 ## Validation
 
-The reference AP IP, mode/recording status, battery percentage, LCD image, and Mode/Pwr power-off/wake cycle have been verified with a Hero 5. Remaining hardware checks include the one-second LCD refresh cadence, multiple-camera selection, and selection among nearby remotes.
+The reference AP IP, mode/recording status, battery percentage, LCD image, and Mode/Pwr power-off/wake cycle have been verified with a Hero 5 Black. Remaining hardware checks include multiple-camera selection, and selection among nearby remotes.
 
 Compile with the board and library above.
