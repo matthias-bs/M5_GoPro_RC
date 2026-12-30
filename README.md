@@ -4,12 +4,12 @@
 
 ![Screenshot](M5_GoPro_RC.png)
 
-An Arduino sketch for controlling GoPro Hero 5 cameras from an M5Stack Core Basic. The M5Stack buttons operate a selected camera; camera MAC addresses and DHCP-assigned IP addresses are discovered automatically.
+An Arduino sketch for controlling [GoPro Hero 5](https://gopro.com/en/gb/info/static/yourhero5/black) cameras from an [M5Stack Core Basic](https://docs.m5stack.com/en/core/Basic). The M5Stack buttons operate a selected camera; camera MAC addresses and DHCP-assigned IP addresses are discovered automatically.
 
 The project separates reusable Wi-Fi/UDP and camera-status handling into the local `src/GoProRemote` library. The `.ino` contains only M5Stack startup, button handling, camera selection, and display rendering.
 
 ## Features
-
+(
 - Button A click cycles Video, Photo, Burst, and Timelapse on the selected camera; holding it toggles camera power.
 - Button B starts or stops the selected camera's shutter/recording.
 - Button C click cycles through cameras previously discovered by this remote, including cameras that are currently offline. Long-press C on an offline camera to arm forgetting it; press C again to confirm, or press A/B or wait 10 seconds to cancel.
