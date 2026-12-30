@@ -1,4 +1,6 @@
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-green)](https://github.com/matthias-bs/M5_GoPro_RC/blob/main/LICENSE)![Made with AI](https://img.shields.io/badge/Made_with_AI-red)
+[![GitHub release](https://img.shields.io/github/release/matthias-bs/M5_GoPro_RC?maxAge=3600)](https://github.com/matthias-bs/M5_GoPro_RC/releases)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-green)](https://github.com/matthias-bs/M5_GoPro_RC/blob/main/LICENSE)
+![Made with AI](https://img.shields.io/badge/Made_with_AI-red)
 
 # M5Stack Core Basic GoPro Remote
 
