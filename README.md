@@ -1,10 +1,10 @@
-![Made with AI](https://img.shields.io/badge/Made_with_AI-red)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-green)](https://github.com/matthias-bs/M5_GoPro_RC/blob/main/LICENSE)![Made with AI](https://img.shields.io/badge/Made_with_AI-red)
 
 # M5Stack Core Basic GoPro Remote
 
 ![Screenshot](M5_GoPro_RC.png)
 
-An Arduino sketch for controlling GoPro Hero 5 cameras from an M5Stack Core Basic. The M5Stack buttons operate a selected camera; camera MAC addresses and DHCP-assigned IP addresses are discovered automatically.
+An Arduino sketch for controlling [GoPro Hero 5](https://gopro.com/en/gb/info/static/yourhero5/black) cameras from an [M5Stack Core Basic](https://docs.m5stack.com/en/core/Basic). The M5Stack buttons operate a selected camera; camera MAC addresses and DHCP-assigned IP addresses are discovered automatically.
 
 The project separates reusable Wi-Fi/UDP and camera-status handling into the local `src/GoProRemote` library. The `.ino` contains only M5Stack startup, button handling, camera selection, and display rendering.
 
