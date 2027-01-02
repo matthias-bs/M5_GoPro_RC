@@ -76,6 +76,17 @@ bool displayDirty = true;
 /// True while waiting for the user to confirm forgetting an offline camera.
 bool forgetConfirmationPending = false;
 
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+/// True while the StopWatch A+B chord is being handled as Core C.
+bool stopWatchChordActive = false;
+
+/// True after a StopWatch A+B long-press has been handled.
+bool stopWatchChordHoldHandled = false;
+
+/// Millis timestamp when both StopWatch buttons were pressed.
+uint32_t stopWatchChordStartedAt = 0;
+#endif
+
 /// Slot of the camera selected when the forget confirmation was armed.
 int8_t forgetConfirmationSlot = -1;
 
@@ -106,8 +117,67 @@ uint8_t selectedCameraPosition() {
   return 0;
 }
 
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+/** @brief Draws text centered at an x coordinate. */
+void drawCenteredText(int16_t centerX, int16_t y, const char* text) {
+  M5.Display.setCursor(centerX - M5.Display.textWidth(text) / 2, y);
+  M5.Display.print(text);
+}
+
+/** @brief Draws the A+B action label between two vector chevrons. */
+void drawStopWatchChordLabel(const char* text) {
+  constexpr int16_t centerX = 233;
+  constexpr int16_t textY = 72;
+  constexpr int16_t centerY = textY + 8;
+  constexpr int16_t chevronWidth = 5;
+  constexpr int16_t chevronHalfHeight = 5;
+  constexpr int16_t chevronGap = 4;
+  const int16_t textWidth =
+      static_cast<int16_t>(M5.Display.textWidth(text));
+  const int16_t textLeft = centerX - textWidth / 2;
+  const int16_t leftX = textLeft - chevronGap - chevronWidth;
+  const int16_t rightX = textLeft + textWidth + chevronGap;
+
+  drawCenteredText(centerX, textY, text);
+  M5.Display.drawLine(leftX + chevronWidth, centerY - chevronHalfHeight,
+                      leftX, centerY, TFT_WHITE);
+  M5.Display.drawLine(leftX, centerY,
+                      leftX + chevronWidth, centerY + chevronHalfHeight,
+                      TFT_WHITE);
+  M5.Display.drawLine(rightX, centerY - chevronHalfHeight,
+                      rightX + chevronWidth, centerY, TFT_WHITE);
+  M5.Display.drawLine(rightX + chevronWidth, centerY,
+                      rightX, centerY + chevronHalfHeight, TFT_WHITE);
+}
+#endif
+
 /** @brief Draws button labels and the selected camera's position among known cameras. */
 void drawButtonLabels() {
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  M5.Display.fillRect(60, 66, 346, 34, TFT_BLACK);
+  M5.Display.setTextSize(2);
+  M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
+
+  if (forgetConfirmationPending) {
+    drawCenteredText(115, 72, "Cancel");
+    drawStopWatchChordLabel("Forget?");
+    drawCenteredText(351, 72, "Cancel");
+    return;
+  }
+
+  char cameraLabel[12];
+  const uint8_t current = selectedCameraPosition();
+  const uint8_t total = remote.knownCameraCount();
+  if (current > 0) {
+    snprintf(cameraLabel, sizeof(cameraLabel), "Cam %u/%u",
+             static_cast<unsigned>(current), static_cast<unsigned>(total));
+  } else {
+    snprintf(cameraLabel, sizeof(cameraLabel), "Cam -/-");
+  }
+  drawCenteredText(115, 72, "Mode/Pwr");
+  drawStopWatchChordLabel(cameraLabel);
+  drawCenteredText(351, 72, "Rec");
+#else
   M5.Display.fillRect(0, 213, M5.Display.width(), 25, TFT_BLACK);
   M5.Display.setTextSize(2);
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -137,6 +207,7 @@ void drawButtonLabels() {
   }
   M5.Display.setCursor(225, 217);
   M5.Display.print(cameraLabel);
+#endif
 }
 
 /**
@@ -160,14 +231,48 @@ void drawM5BatteryStatus(bool force = false) {
     return;
   }
 
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  M5.Display.fillRect(85, 390, 296, 40, TFT_BLACK);
+#else
   constexpr int16_t areaX = 0;
   constexpr int16_t areaY = 0;
   constexpr int16_t areaWidth = 66;
   M5.Display.fillRect(areaX, areaY, areaWidth, 66, TFT_BLACK);
+#endif
   renderedRecordingSlot = -2;
 
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
   M5.Display.setTextSize(2);
+  int16_t iconX;
+  int16_t iconY;
+  int16_t iconWidth;
+  int16_t iconHeight;
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  char batteryLabel[8];
+  if (level >= 0) {
+    snprintf(batteryLabel, sizeof(batteryLabel), "%ld%%",
+             static_cast<long>(level));
+  } else {
+    snprintf(batteryLabel, sizeof(batteryLabel), "--%%");
+  }
+  constexpr int16_t statusGap = 8;
+  constexpr int16_t iconBodyWidth = 44;
+  constexpr int16_t iconTipWidth = 4;
+  const int16_t labelWidth =
+      static_cast<int16_t>(M5.Display.textWidth(batteryLabel));
+  const int16_t chargeWidth =
+      charging ? static_cast<int16_t>(M5.Display.textWidth("CHG")) : 0;
+  const int16_t groupWidth =
+      labelWidth + statusGap + iconBodyWidth + iconTipWidth +
+      (charging ? statusGap + chargeWidth : 0);
+  const int16_t groupX = (M5.Display.width() - groupWidth) / 2;
+  M5.Display.setCursor(groupX, 400);
+  M5.Display.print(batteryLabel);
+  iconX = groupX + labelWidth + statusGap;
+  iconY = 402;
+  iconWidth = iconBodyWidth;
+  iconHeight = 18;
+#else
   M5.Display.setCursor(4, 2);
   if (level >= 0) {
     M5.Display.printf("%ld%%", static_cast<long>(level));
@@ -175,23 +280,39 @@ void drawM5BatteryStatus(bool force = false) {
     M5.Display.print("--%");
   }
 
-  constexpr int16_t iconX = 4;
-  constexpr int16_t iconY = 24;
-  constexpr int16_t iconWidth = 48;
-  constexpr int16_t iconHeight = 20;
+  iconX = 4;
+  iconY = 24;
+  iconWidth = 48;
+  iconHeight = 20;
+#endif
   M5.Display.drawRect(iconX, iconY, iconWidth, iconHeight, TFT_WHITE);
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  M5.Display.fillRect(iconX + iconWidth, iconY + 5, 4, 8, TFT_WHITE);
+#else
   M5.Display.fillRect(iconX + iconWidth, iconY + 6, 5, 8, TFT_WHITE);
+#endif
   if (level >= 0) {
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+    const int16_t fillWidth = (40 * level) / 100;
+    if (fillWidth > 0) {
+      M5.Display.fillRect(iconX + 3, iconY + 3, fillWidth, 12, TFT_GREEN);
+    }
+#else
     const int16_t fillWidth = (42 * level) / 100;
     if (fillWidth > 0) {
       M5.Display.fillRect(iconX + 3, iconY + 3, fillWidth, 14, TFT_GREEN);
     }
+#endif
   }
 
   if (charging) {
     M5.Display.setTextSize(2);
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+    M5.Display.setCursor(iconX + iconWidth + 4 + 8, 400);
+#else
     const int32_t labelWidth = M5.Display.textWidth("CHG");
     M5.Display.setCursor(iconX + (iconWidth - labelWidth) / 2, 47);
+#endif
     M5.Display.print("CHG");
   }
 
@@ -213,9 +334,15 @@ void drawRecordingIndicator(bool force = false) {
     return;
   }
 
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  constexpr int16_t dotX = 424;
+  constexpr int16_t dotY = 233;
+  constexpr int16_t dotRadius = 13;
+#else
   constexpr int16_t dotX = 291;
   constexpr int16_t dotY = 27;
   constexpr int16_t dotRadius = 20;
+#endif
   M5.Display.fillCircle(dotX, dotY, dotRadius, TFT_BLACK);
   if (active) {
     M5.Display.fillCircle(dotX, dotY, dotRadius, TFT_RED);
@@ -237,10 +364,17 @@ void drawRemoteLcd(const gopro::CameraInfo* camera) {
     return;
   }
 
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  constexpr int16_t originX = 129;
+  constexpr int16_t originY = 115;
+  constexpr int16_t imageWidth = 208;
+  constexpr int16_t imageHeight = 260;
+#else
   constexpr int16_t originX = 78;
   constexpr int16_t originY = 4;
   constexpr int16_t imageWidth = 164;
   constexpr int16_t imageHeight = 205;
+#endif
   M5.Display.fillRect(originX, originY, imageWidth, imageHeight, TFT_BLACK);
   if (camera != nullptr && camera->remoteLcdKnown) {
     for (uint8_t y = 0; y < 75; ++y) {
@@ -266,7 +400,11 @@ void drawRemoteLcd(const gopro::CameraInfo* camera) {
 void drawScreen() {
   renderedLcdSlot = -2;
   renderedLcdAt = UINT32_MAX;
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  M5.Display.fillScreen(TFT_BLACK);
+#else
   M5.Display.fillRect(0, 0, M5.Display.width(), 213, TFT_BLACK);
+#endif
   const gopro::CameraInfo* camera =
       selectedCameraSlot >= 0 ? remote.cameraAt(selectedCameraSlot) : nullptr;
   drawRemoteLcd(camera);
@@ -311,7 +449,11 @@ void armForgetSequence() {
   forgetConfirmationSlot = selectedCameraSlot;
   forgetConfirmationStartedAt = millis();
   displayDirty = true;
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  Serial.println("GoProRemote: press A+B to forget; press A or B to cancel (10 seconds)");
+#else
   Serial.println("GoProRemote: press C to forget; press A or B to cancel (10 seconds)");
+#endif
 }
 
 /** @brief Confirms the armed forget operation and selects another remembered camera. */
@@ -335,6 +477,68 @@ void confirmForgetSequence() {
 
 /** @brief Handles mode, shutter, and camera-selection button clicks. */
 void handleButtons() {
+#if defined(ARDUINO_M5STACK_STOPWATCH)
+  const bool buttonAPressed = M5.BtnA.isPressed();
+  const bool buttonBPressed = M5.BtnB.isPressed();
+
+  if (stopWatchChordActive) {
+    if (buttonAPressed || buttonBPressed) {
+      if (!stopWatchChordHoldHandled &&
+          millis() - stopWatchChordStartedAt >= M5.BtnA.getHoldThresh()) {
+        stopWatchChordHoldHandled = true;
+        if (!forgetConfirmationPending) {
+          armForgetSequence();
+        }
+      }
+      return;
+    }
+
+    stopWatchChordActive = false;
+    if (!stopWatchChordHoldHandled) {
+      if (forgetConfirmationPending) {
+        confirmForgetSequence();
+      } else {
+        selectNextCamera();
+      }
+    }
+    return;
+  }
+
+  if (buttonAPressed && buttonBPressed) {
+    stopWatchChordActive = true;
+    stopWatchChordHoldHandled = false;
+    stopWatchChordStartedAt = millis();
+    return;
+  }
+
+  if (forgetConfirmationPending) {
+    if (M5.BtnA.wasClicked() || M5.BtnA.wasHold() ||
+        M5.BtnB.wasClicked() || M5.BtnB.wasHold()) {
+      cancelForgetSequence("A/B pressed");
+    }
+    return;
+  }
+
+  if (M5.BtnA.wasHold()) {
+    remote.togglePower(selectedCameraSlot);
+  } else if (M5.BtnA.wasClicked()) {
+    const gopro::CameraInfo* camera =
+        selectedCameraSlot >= 0 ? remote.cameraAt(selectedCameraSlot) : nullptr;
+    if (camera != nullptr) {
+      const uint8_t current =
+          camera->mode == gopro::CameraMode::Unknown
+              ? static_cast<uint8_t>(gopro::CameraMode::Timelapse)
+              : static_cast<uint8_t>(camera->mode);
+      const auto nextMode =
+          static_cast<gopro::CameraMode>((current + 1) % 4);
+      remote.setMode(selectedCameraSlot, nextMode);
+    }
+  }
+
+  if (M5.BtnB.wasClicked()) {
+    remote.toggleShutter(selectedCameraSlot);
+  }
+#else
   if (forgetConfirmationPending) {
     if (M5.BtnA.wasClicked() || M5.BtnA.wasHold() ||
         M5.BtnB.wasClicked() || M5.BtnB.wasHold()) {
@@ -375,6 +579,7 @@ void handleButtons() {
   if (M5.BtnC.wasClicked()) {
     selectNextCamera();
   }
+#endif
 }
 
 }  // namespace
