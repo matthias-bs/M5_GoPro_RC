@@ -27,7 +27,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 #ifndef M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE
-#define M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE 1
+#define M5_GOPRO_RC_ENABLE_SCREEN_CAPTURE 0
 #endif
 
 #include <M5Unified.h>
